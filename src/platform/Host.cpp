@@ -23,6 +23,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -49,6 +50,60 @@ void ShowFatal(const char* what)
     // only channel that reaches the user.
     std::fprintf(stderr, "%s\n", what);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Davesplorer", what, nullptr);
+}
+
+// The usable (taskbar-free) area of the display a window sits on, or of the
+// primary display when the window is nowhere near one.
+SDL_Rect UsableBoundsFor(SDL_Window* window)
+{
+    SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
+    if (display == 0) display = SDL_GetPrimaryDisplay();
+    SDL_Rect bounds{0, 0, 0, 0};
+    if (!SDL_GetDisplayUsableBounds(display, &bounds) || bounds.w <= 0 || bounds.h <= 0)
+        {
+        if (!SDL_GetDisplayBounds(display, &bounds) || bounds.w <= 0 || bounds.h <= 0)
+            bounds = SDL_Rect{0, 0, 1280, 800};
+        }
+    return bounds;
+}
+
+// Pull a window back onto its display, shrinking it first if it no longer
+// fits. The saved size may come from a larger monitor, and a resolution or
+// monitor change while running can leave the frame stranded off-screen.
+// Maximized and fullscreen windows are the window manager's business.
+void KeepWindowOnScreen(SDL_Window* window)
+{
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    if (flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED)) return;
+
+    const SDL_Rect bounds = UsableBoundsFor(window);
+    int top = 0, left = 0, bottom = 0, right = 0;
+    if (!SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right))
+        top = left = bottom = right = 0;
+
+    int w = 0, h = 0, x = 0, y = 0;
+    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowPosition(window, &x, &y);
+
+    const int maxW = std::max(200, bounds.w - left - right);
+    const int maxH = std::max(150, bounds.h - top - bottom);
+    const int newW = std::min(w, maxW);
+    const int newH = std::min(h, maxH);
+    if (newW != w || newH != h)
+        {
+        SDL_SetWindowSize(window, newW, newH);
+        w = newW;
+        h = newH;
+        }
+
+    // Frame rectangle in screen space, pushed inside the usable bounds.
+    const int minX = bounds.x + left;
+    const int minY = bounds.y + top;
+    const int maxX = bounds.x + bounds.w - right - w;
+    const int maxY = bounds.y + bounds.h - bottom - h;
+    const int newX = std::clamp(x, std::min(minX, maxX), std::max(minX, maxX));
+    const int newY = std::clamp(y, std::min(minY, maxY), std::max(minY, maxY));
+    if (newX != x || newY != y) SDL_SetWindowPosition(window, newX, newY);
 }
 
 } // namespace
@@ -91,7 +146,12 @@ int RunApplication(int argc, char** argv)
 
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
     if (s.windowMaximized) flags |= SDL_WINDOW_MAXIMIZED;
-    SDL_Window* window = SDL_CreateWindow("Davesplorer", s.windowWidth, s.windowHeight, flags);
+    // A size saved on a larger monitor would be centred with its top-left
+    // off the current one; cut it down to the display first.
+    const SDL_Rect primaryBounds = UsableBoundsFor(nullptr);
+    const int initialW = std::clamp(s.windowWidth, 400, std::max(400, primaryBounds.w));
+    const int initialH = std::clamp(s.windowHeight, 300, std::max(300, primaryBounds.h));
+    SDL_Window* window = SDL_CreateWindow("Davesplorer", initialW, initialH, flags);
     if (!window)
         {
         ShowFatal(SDL_GetError());
@@ -137,6 +197,7 @@ int RunApplication(int argc, char** argv)
 
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
+    KeepWindowOnScreen(window);   // accounts for the frame, which the size clamp above could not
     SDL_ShowWindow(window);
 
     bool running = true;
@@ -147,11 +208,14 @@ int RunApplication(int argc, char** argv)
         // explorer sitting idle should cost nothing. The timeout keeps
         // tooltips and blinking cursors alive; an animation asks for
         // frames at display rate.
+        bool displayChanged = false;
         if (SDL_WaitEventTimeout(&event, uiState.animating ? 16 : 100))
             {
             do
                 {
                 ImGui_ImplSDL3_ProcessEvent(&event);
+                if (event.type >= SDL_EVENT_DISPLAY_FIRST && event.type <= SDL_EVENT_DISPLAY_LAST)
+                    displayChanged = true;   // resolution, scale, or monitor set changed
                 switch (event.type)
                     {
                     case SDL_EVENT_QUIT:
@@ -191,6 +255,7 @@ int RunApplication(int argc, char** argv)
                 }
             while (SDL_PollEvent(&event));
             }
+        if (displayChanged) KeepWindowOnScreen(window);
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)
             {
             SDL_Delay(50);
