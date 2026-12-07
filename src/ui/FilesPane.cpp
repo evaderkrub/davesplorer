@@ -240,7 +240,7 @@ bool DrawToolbar(app::AppState& state, UiState& ui, int tabIndex)
     const ImGuiStyle& style = ImGui::GetStyle();
     auto buttonW = [&](const char* icon) { return ImGui::CalcTextSize(icon).x + style.FramePadding.x * 2.0f; };
     const float cluster = buttonW(ICON_MD_GRID_VIEW) + buttonW(ICON_MD_ADD) + buttonW(ICON_MD_VERTICAL_SPLIT) +
-                          buttonW(ICON_MD_HORIZONTAL_SPLIT) + style.ItemSpacing.x * 4.0f;
+                          buttonW(ICON_MD_HORIZONTAL_SPLIT) + buttonW(ICON_MD_SEARCH) + style.ItemSpacing.x * 5.0f;
     const float avail = ImGui::GetContentRegionAvail().x - cluster - style.ItemSpacing.x;
     const float searchWidth = std::clamp(avail * 0.25f, 90.0f, 320.0f);
     const float addressWidth = std::max(avail - searchWidth, 60.0f);
@@ -253,7 +253,7 @@ bool DrawToolbar(app::AppState& state, UiState& ui, int tabIndex)
         ImGui::SetKeyboardFocusHere();
         v.searchWantFocus = false;
         }
-    const std::string hint = std::string(ICON_MD_SEARCH) + " Search " + app::LocationTitle(state, tab.path);
+    const std::string hint = std::string("Filter ") + app::LocationTitle(state, tab.path);
     if (ImGui::InputTextWithHint("##search", hint.c_str(), &tab.filter)) app::ApplyView(tab, state.settings);
     if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape) && !tab.filter.empty())
         {
@@ -262,6 +262,12 @@ bool DrawToolbar(app::AppState& state, UiState& ui, int tabIndex)
         }
     ImGui::SameLine();
 
+    if (IconButton("FindFiles", ICON_MD_SEARCH, "Find files in subfolders (Ctrl+Shift+F)"))
+        {
+        state.activeTab = tabIndex;
+        RequestDialog(ui, Dialog::FindFiles);
+        }
+    ImGui::SameLine();
     // The toggle sets the default for new views too, as Explorer's view
     // choice sticks.
     const bool thumbs = tab.viewMode == app::ViewMode::Thumbnails;

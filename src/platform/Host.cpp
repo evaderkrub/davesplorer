@@ -2,6 +2,7 @@
 #include "platform/DragDrop.h"
 #include "platform/Paths.h"
 #include "platform/Strings.h"
+#include "platform/WindowPlacement.h"
 
 #include "app/AppState.h"
 #include "ui/Fonts.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace platform
 {
@@ -50,60 +52,6 @@ void ShowFatal(const char* what)
     // only channel that reaches the user.
     std::fprintf(stderr, "%s\n", what);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Davesplorer", what, nullptr);
-}
-
-// The usable (taskbar-free) area of the display a window sits on, or of the
-// primary display when the window is nowhere near one.
-SDL_Rect UsableBoundsFor(SDL_Window* window)
-{
-    SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
-    if (display == 0) display = SDL_GetPrimaryDisplay();
-    SDL_Rect bounds{0, 0, 0, 0};
-    if (!SDL_GetDisplayUsableBounds(display, &bounds) || bounds.w <= 0 || bounds.h <= 0)
-        {
-        if (!SDL_GetDisplayBounds(display, &bounds) || bounds.w <= 0 || bounds.h <= 0)
-            bounds = SDL_Rect{0, 0, 1280, 800};
-        }
-    return bounds;
-}
-
-// Pull a window back onto its display, shrinking it first if it no longer
-// fits. The saved size may come from a larger monitor, and a resolution or
-// monitor change while running can leave the frame stranded off-screen.
-// Maximized and fullscreen windows are the window manager's business.
-void KeepWindowOnScreen(SDL_Window* window)
-{
-    const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
-    if (flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED)) return;
-
-    const SDL_Rect bounds = UsableBoundsFor(window);
-    int top = 0, left = 0, bottom = 0, right = 0;
-    if (!SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right))
-        top = left = bottom = right = 0;
-
-    int w = 0, h = 0, x = 0, y = 0;
-    SDL_GetWindowSize(window, &w, &h);
-    SDL_GetWindowPosition(window, &x, &y);
-
-    const int maxW = std::max(200, bounds.w - left - right);
-    const int maxH = std::max(150, bounds.h - top - bottom);
-    const int newW = std::min(w, maxW);
-    const int newH = std::min(h, maxH);
-    if (newW != w || newH != h)
-        {
-        SDL_SetWindowSize(window, newW, newH);
-        w = newW;
-        h = newH;
-        }
-
-    // Frame rectangle in screen space, pushed inside the usable bounds.
-    const int minX = bounds.x + left;
-    const int minY = bounds.y + top;
-    const int maxX = bounds.x + bounds.w - right - w;
-    const int maxY = bounds.y + bounds.h - bottom - h;
-    const int newX = std::clamp(x, std::min(minX, maxX), std::max(minX, maxX));
-    const int newY = std::clamp(y, std::min(minY, maxY), std::max(minY, maxY));
-    if (newX != x || newY != y) SDL_SetWindowPosition(window, newX, newY);
 }
 
 } // namespace
@@ -140,7 +88,9 @@ int RunApplication(int argc, char** argv)
     // "davesplorer.exe <folder-or-file>": what the shell passes when a
     // folder is opened with this program. SDL's main shim already
     // converted the arguments to UTF-8.
-    if (argc > 1 && argv[1] && argv[1][0] != '\0') app::ApplyStartArgument(state, argv[1]);
+    const bool startSearch = argc == 4 && std::string_view(argv[1]) == "--find-files";
+    if (startSearch) app::ApplyStartArgument(state, argv[2]);
+    else if (argc > 1 && argv[1] && argv[1][0] != '\0') app::ApplyStartArgument(state, argv[1]);
     state.buildInfo = BuildInfo();
     const app::Settings& s = state.settings;
 
@@ -149,9 +99,10 @@ int RunApplication(int argc, char** argv)
     // A size saved on a larger monitor would be centred with its top-left
     // off the current one; cut it down to the display first.
     const SDL_Rect primaryBounds = UsableBoundsFor(nullptr);
-    const int initialW = std::clamp(s.windowWidth, 400, std::max(400, primaryBounds.w));
-    const int initialH = std::clamp(s.windowHeight, 300, std::max(300, primaryBounds.h));
-    SDL_Window* window = SDL_CreateWindow("Davesplorer", initialW, initialH, flags);
+    const int initialW = std::clamp(s.windowWidth, 1, primaryBounds.w);
+    const int initialH = std::clamp(s.windowHeight, 1, primaryBounds.h);
+    std::string titledPath = state.active().path;
+    SDL_Window* window = SDL_CreateWindow(app::PathName(titledPath).c_str(), initialW, initialH, flags);
     if (!window)
         {
         ShowFatal(SDL_GetError());
@@ -191,6 +142,7 @@ int RunApplication(int argc, char** argv)
     ui::fonts::Load(app::JoinPath(state.exeDir, "assets"), kBaseFontPx, fontError);
 
     ui::UiState uiState;
+    if (startSearch) ui::OpenFindFiles(state, uiState, argv[2], argv[3]);
     uiState.dpiScale = SDL_GetWindowDisplayScale(window);
     ui::ApplyAppearanceNow(s.themeIndex, s.uiScale, uiState.dpiScale);
     if (!fontError.empty()) state.statusMessage = fontError;
@@ -201,6 +153,7 @@ int RunApplication(int argc, char** argv)
     SDL_ShowWindow(window);
 
     bool running = true;
+    bool firstFrame = true;
     while (running && !state.quitRequested)
         {
         SDL_Event event;
@@ -208,14 +161,13 @@ int RunApplication(int argc, char** argv)
         // explorer sitting idle should cost nothing. The timeout keeps
         // tooltips and blinking cursors alive; an animation asks for
         // frames at display rate.
-        bool displayChanged = false;
+        bool checkWindowBounds = false;
         if (SDL_WaitEventTimeout(&event, uiState.animating ? 16 : 100))
             {
             do
                 {
                 ImGui_ImplSDL3_ProcessEvent(&event);
-                if (event.type >= SDL_EVENT_DISPLAY_FIRST && event.type <= SDL_EVENT_DISPLAY_LAST)
-                    displayChanged = true;   // resolution, scale, or monitor set changed
+                if (NeedsWindowScreenCheck(event, SDL_GetWindowID(window))) checkWindowBounds = true;
                 switch (event.type)
                     {
                     case SDL_EVENT_QUIT:
@@ -255,7 +207,7 @@ int RunApplication(int argc, char** argv)
                 }
             while (SDL_PollEvent(&event));
             }
-        if (displayChanged) KeepWindowOnScreen(window);
+        if (checkWindowBounds) KeepWindowOnScreen(window);
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)
             {
             SDL_Delay(50);
@@ -273,6 +225,9 @@ int RunApplication(int argc, char** argv)
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
         ui::DrawFrame(state, uiState);
+        const auto& path = state.active().path;
+        if (path != titledPath && SDL_SetWindowTitle(window, app::PathName(path).c_str()))
+            titledPath = path;
         ImGui::Render();
 
         const ImVec4& bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
@@ -281,6 +236,13 @@ int RunApplication(int argc, char** argv)
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
+        if (firstFrame)
+            {
+            // Some window managers only report frame borders after the
+            // window has been shown and presented.
+            KeepWindowOnScreen(window);
+            firstFrame = false;
+            }
 
         // An in-app drag crossed the window edge: hand it to OLE so Explorer
         // and other programs can take it. DoDragDrop blocks until the drop;

@@ -67,9 +67,30 @@ registration script and Explorer interceptor apply only to Windows.
   Ctrl+click opens it in a new view, and files can be dropped on it.
   Right-click a slot for Open, Open in new view, Assign, or Clear. Slots
   persist in `settings.ini`; **View > Shortcut bar** hides the bar.
+- The native title bar and taskbar preview show the active folder's name,
+  or **This PC** when browsing drives.
 - **Address bar** with clickable breadcrumbs. Click the empty part (or
   `Ctrl+L`) to type a path. Deep paths collapse into a `...` menu.
-- **Search** box filters the current folder as you type (`Ctrl+F`).
+- **Filter** the current folder as you type with `Ctrl+F`.
+- **Find files** searches the current folder and its subfolders using LadyBugSearch's
+  background filename index. Click the magnifying glass beside the filter or press
+  `Ctrl+Shift+F`. Use **Search in** to switch to a drive or **This PC**, or **Browse**
+  to pick another folder. Bare text matches anywhere in a name, including its
+  extension. Use `*.txt`, `report*`, or `part?.csv` for wildcard matching.
+  Matching folds ASCII and Latin-1 case. The index is a snapshot. **Rescan**
+  (`F5`) picks up filesystem changes. Reopening Find files in the same window
+  reuses its last completed index for searches in that scope.
+- On Windows, choose **Search as administrator** in Find files and approve the
+  UAC prompt. A new administrator window opens with the same scope and pattern.
+  It reads the NTFS master file table for local folders and drives and returns
+  matches within the selected scope. The status shows **MFT** after a successful
+  fast scan. Network shares, other filesystems and unavailable volumes use the
+  directory walker. Ordinary Davesplorer launches keep their usual permissions.
+- Sort search results by name, containing folder, size, modification time or type.
+  Double-click to open a match. Right-click to select it in its containing
+  folder, reveal it in the system file manager, or copy its path or name.
+  On Windows, drag a result to another application to copy or link it.
+  **Save list** writes every matching full path in display order to a text file.
 - **Details view** with Name, Date modified, Type and Size columns. Click a
   header to sort; folders stay first. Columns resize, reorder and hide.
 - **Selection** like Explorer: click, `Ctrl`+click, `Shift`+click, `Ctrl+A`,

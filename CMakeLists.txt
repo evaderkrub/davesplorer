@@ -145,6 +145,14 @@ add_library(dsp_app STATIC
     src/app/FileOps.cpp
     src/app/Shortcuts.cpp
     src/app/Image.cpp
+    src/search/Matcher.cpp
+    src/search/FileIndex.cpp
+    src/search/Parallel.cpp
+    src/search/Export.cpp
+    src/search/SearchEngine.cpp
+    $<$<PLATFORM_ID:Windows>:src/search/EnumMftWin32.cpp>
+    $<$<PLATFORM_ID:Windows>:src/search/EnumWalkWin32.cpp>
+    $<$<NOT:$<PLATFORM_ID:Windows>>:src/search/EnumWalkPosix.cpp>
     ${DSP_PLATFORM_DIR}/Strings.${DSP_PLATFORM_EXT}
     ${DSP_PLATFORM_DIR}/Paths.${DSP_PLATFORM_EXT}
     ${DSP_PLATFORM_DIR}/FileSystem.${DSP_PLATFORM_EXT}
@@ -178,8 +186,9 @@ add_library(dsp_ui STATIC
     src/ui/ImageView.cpp
     src/ui/Textures.cpp
     src/ui/Thumbnails.cpp
+    src/ui/FindFiles.cpp
     src/ui/Dialogs.cpp)
-target_link_libraries(dsp_ui PUBLIC dsp_app imgui)
+target_link_libraries(dsp_ui PUBLIC dsp_app imgui PRIVATE SDL3::SDL3-static)
 
 # ---------------------------------------------------------------------------
 # The application.
@@ -190,7 +199,8 @@ target_link_libraries(dsp_ui PUBLIC dsp_app imgui)
 # whatever launched it.
 add_executable(davesplorer WIN32 MACOSX_BUNDLE
     src/main.cpp
-    src/platform/Host.cpp)
+    src/platform/Host.cpp
+    src/platform/WindowPlacement.cpp)
 if(WIN32)
     target_sources(davesplorer PRIVATE src/platform/app.rc)
 endif()
@@ -276,6 +286,13 @@ target_link_libraries(davesplorer_e2e_tests PRIVATE dsp_ui imgui_test_engine)
 target_compile_definitions(davesplorer_e2e_tests PRIVATE DSP_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")
 set_target_properties(davesplorer_e2e_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${DSP_TEST_DIR}")
 add_test(NAME e2e_tests COMMAND davesplorer_e2e_tests)
+
+add_executable(davesplorer_window_tests tests/window_tests.cpp src/platform/WindowPlacement.cpp)
+target_include_directories(davesplorer_window_tests PRIVATE src)
+target_link_libraries(davesplorer_window_tests PRIVATE dsp_strict SDL3::SDL3-static)
+set_target_properties(davesplorer_window_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${DSP_TEST_DIR}")
+add_test(NAME window_tests COMMAND davesplorer_window_tests)
+set_tests_properties(window_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 
 if(NOT WIN32)
     set_tests_properties(unit_tests e2e_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")

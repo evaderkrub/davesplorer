@@ -8,6 +8,11 @@
 
 namespace platform
 {
+#ifdef _WIN32
+bool IsElevated();
+std::wstring FindFilesArguments(const std::string& folder, const std::string& query);
+bool OpenElevatedSearch(const std::string& folder, const std::string& query, std::string& message);
+#endif
 
 // The thumbnail the desktop itself would show for a file (a frame of a
 // video, say), fitted within maxDim x maxDim: 8-bit RGBA, premultiplied

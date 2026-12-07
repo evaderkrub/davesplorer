@@ -11,6 +11,9 @@ namespace platform
 
 // UTF-8, no trailing separator.
 std::string ExecutableDir();
+#ifdef _WIN32
+std::wstring ExecutablePath();
+#endif
 
 // The desktop's per-user configuration root: XDG on Linux, Application
 // Support on macOS. Not implemented on Windows, which keeps settings beside

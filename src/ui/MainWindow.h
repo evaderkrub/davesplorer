@@ -55,6 +55,8 @@ void DrawNavPane(app::AppState& state, UiState& ui);
 bool DrawView(app::AppState& state, UiState& ui, int tabIndex);
 // One file's window. Returns true when the user closed it.
 bool DrawFileView(app::AppState& state, UiState& ui, int index);
+void OpenFindFiles(app::AppState& state, UiState& ui, const std::string& folder, const std::string& query);
+void DrawFindFiles(app::AppState& state, UiState& ui);
 void DrawDialogs(app::AppState& state, UiState& ui);
 
 } // namespace ui

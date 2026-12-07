@@ -14,9 +14,15 @@
 #include "platform/Clipboard.h"
 #include "platform/FileSystem.h"
 #include "platform/Strings.h"
+#include "search/SearchEngine.h"
+#include "search/Export.h"
+
+#include <chrono>
 
 #ifdef _WIN32
 #include <windows.h>
+#include <shellapi.h>
+#include "platform/Shell.h"
 #else
 #include <unistd.h>
 #include <SDL3/SDL.h>
@@ -886,6 +892,87 @@ void TestAppState()
     CHECK_EQ(state.active().path, "");
 }
 
+#ifdef _WIN32
+void TestFindFilesArguments()
+{
+    struct Case { std::string scope, query; };
+    for (const auto& item : {Case{"", ""}, Case{"C:\\", "*.txt"},
+         Case{"C:\\test folder\\caf\u00e9", "a \\\"quoted\\\" *?"}, Case{"C:\\", "backslash\\"}})
+    {
+        const auto cmd = L"davesplorer.exe " + platform::FindFilesArguments(item.scope, item.query);
+        int argc = 0;
+        wchar_t** args = CommandLineToArgvW(cmd.c_str(), &argc);
+        CHECK(args && argc == 4);
+        if (args && argc == 4)
+        {
+            CHECK_EQ(platform::WideToUtf8(args[1]), "--find-files");
+            CHECK_EQ(platform::WideToUtf8(args[2]), item.scope);
+            CHECK_EQ(platform::WideToUtf8(args[3]), item.query);
+        }
+        LocalFree(args);
+    }
+}
+#endif
+
+void TestIndexedSearch()
+{
+    TempDir tmp("find");
+    const auto sub = tmp.dir("documents");
+    const auto nested = app::JoinPath(sub, "Note-\u00e9.txt");
+    std::ofstream(std::filesystem::path(reinterpret_cast<const char8_t*>(nested.c_str()))) << "nested";
+    const auto top = tmp.file("note-a.TXT", "a");
+
+    search::SearchEngine engine;
+    auto await = [&] {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+        auto status = engine.Poll();
+        while (status.busy && std::chrono::steady_clock::now() < until)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            status = engine.Poll();
+        }
+        CHECK(!status.busy);
+        CHECK(status.error.empty());
+        CHECK(status.results != nullptr);
+        return status.results;
+    };
+    engine.Submit({tmp.path}, "*");
+    engine.Submit({tmp.path}, "NOTE-?.txt", {search::Column::Size, false});
+    auto first = await();
+    if (!first) return;
+    CHECK_EQ(first->rows.size(), 2u);
+    const std::string expected = nested + search::kExportLineEnding + top + search::kExportLineEnding;
+    CHECK_EQ(search::BuildPathList(*first->index, first->rows), expected);
+    const auto exported = app::JoinPath(tmp.path, "saved results.txt");
+    std::string error;
+    CHECK(search::WritePathList(exported, *first->index, first->rows, error));
+    std::ifstream file(std::filesystem::path(reinterpret_cast<const char8_t*>(exported.c_str())), std::ios::binary);
+    CHECK_EQ(std::string(std::istreambuf_iterator<char>(file), {}), expected);
+    engine.Submit({sub}, "documents");
+    auto scoped = await();
+    if (!scoped) return;
+    CHECK(scoped->rows.empty());
+    CHECK(scoped->index == first->index);
+    engine.Submit({sub}, "*.TXT");
+    scoped = await();
+    if (!scoped) return;
+    CHECK_EQ(search::BuildPathList(*scoped->index, scoped->rows), nested + search::kExportLineEnding);
+
+    engine.Submit({tmp.path}, "saved");
+    auto before = await();
+    if (!before) return;
+    CHECK(before->rows.empty());
+    engine.Submit({tmp.path}, "saved", {}, true);
+    auto refreshed = await();
+    if (!refreshed) return;
+    CHECK_EQ(search::BuildPathList(*refreshed->index, refreshed->rows), exported + search::kExportLineEnding);
+    // A Save dialog opened before the rescan can still export its original rows.
+    CHECK_EQ(search::BuildPathList(*first->index, first->rows), expected);
+    engine.Submit({tmp.path}, "");
+    CHECK(!engine.Poll().busy);
+    CHECK(!engine.Poll().results);
+}
+
 } // namespace
 
 int main()
@@ -901,6 +988,10 @@ int main()
 #endif
     TestSettings();
     TestNavigationAndListing();
+#ifdef _WIN32
+    TestFindFilesArguments();
+#endif
+    TestIndexedSearch();
     TestSelection();
     TestFileOps();
     TestClipboardAndDrop();

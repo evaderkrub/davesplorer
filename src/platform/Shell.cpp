@@ -1,5 +1,6 @@
 #include "platform/Shell.h"
 #include "platform/FileSystem.h"
+#include "platform/Paths.h"
 #include "platform/Strings.h"
 
 #include <windows.h>
@@ -81,6 +82,60 @@ std::wstring RealExplorer()
 }
 
 } // namespace
+
+bool IsElevated()
+{
+    static const bool elevated = [] {
+        HANDLE token;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+        TOKEN_ELEVATION info{};
+        DWORD bytes = 0;
+        const BOOL ok = GetTokenInformation(token, TokenElevation, &info, sizeof(info), &bytes);
+        CloseHandle(token);
+        return ok && info.TokenIsElevated != 0;
+    }();
+    return elevated;
+}
+
+std::wstring FindFilesArguments(const std::string& folder, const std::string& query)
+{
+    // Windows passes one command line. Backslashes before a quote (including
+    // the closing quote of a drive root) must be doubled to survive argv parsing.
+    auto quote = [](const std::wstring& text) {
+        std::wstring result(1, L'"');
+        size_t slashes = 0;
+        for (const wchar_t c : text)
+        {
+            if (c == L'\\') { ++slashes; continue; }
+            result.append(c == L'"' ? 2 * slashes + 1 : slashes, L'\\');
+            result += c;
+            slashes = 0;
+        }
+        result.append(2 * slashes, L'\\');
+        result += L'"';
+        return result;
+    };
+    return L"--find-files " + quote(Utf8ToWide(folder)) + L" " + quote(Utf8ToWide(query));
+}
+
+bool OpenElevatedSearch(const std::string& folder, const std::string& query, std::string& message)
+{
+    const std::wstring exe = ExecutablePath();
+    if (exe.empty()) { message = "Could not locate the running executable."; return false; }
+    const std::wstring args = FindFilesArguments(folder, query);
+    SHELLEXECUTEINFOW launch{};
+    launch.cbSize = sizeof(launch);
+    launch.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    launch.hwnd = GetActiveWindow();
+    launch.lpVerb = L"runas";
+    launch.lpFile = exe.c_str();
+    launch.lpParameters = args.c_str();
+    launch.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&launch)) return true;
+    const DWORD code = GetLastError();
+    message = code == ERROR_CANCELLED ? "Elevation canceled." : WinErrorMessage(code);
+    return false;
+}
 
 bool OpenWithShell(const std::string& path, std::string& error)
 {

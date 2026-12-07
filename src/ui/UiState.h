@@ -6,17 +6,23 @@
 #include "imgui.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+namespace search { class SearchEngine; }
+
 namespace ui
 {
+
+struct FindFilesState;
 
 enum class Dialog
 {
     None,
     About,
+    FindFiles,
     NewFolder,
     NewFile,
     Rename,
@@ -105,6 +111,8 @@ struct UiState
 
     // Dialogs. `requested` is consumed by the dialog drawer, which lives in
     // the host window so OpenPopup and BeginPopupModal share an ID stack.
+    std::shared_ptr<FindFilesState> findFiles;
+    std::shared_ptr<search::SearchEngine> searchEngine; // reuse the last snapshot across dialog opens
     Dialog      dialog = Dialog::None;
     bool        dialogRequested = false;
     std::string dialogText;      // name being typed

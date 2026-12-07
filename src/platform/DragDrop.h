@@ -22,6 +22,6 @@ enum class DragOutcome
 // Blocks until the user drops or cancels. Must be called on the thread that
 // created the window, with OLE initialized (SDL does that at startup). The
 // receiving program performs the file operation itself.
-bool DragFilesOut(const std::vector<std::string>& paths, DragOutcome& outcome, std::string& error);
+bool DragFilesOut(const std::vector<std::string>& paths, DragOutcome& outcome, std::string& error, bool allowMove = true);
 
 } // namespace platform

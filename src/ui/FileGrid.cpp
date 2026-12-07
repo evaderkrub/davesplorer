@@ -174,6 +174,20 @@ void DrawThumbnailGrid(app::AppState& state, UiState& ui, int tabIndex)
                     const ImVec2 p0(std::floor(boxCenter.x - half.x), std::floor(boxCenter.y - half.y));
                     const ImVec2 p1(p0.x + std::floor(half.x * 2.0f), p0.y + std::floor(half.y * 2.0f));
                     dl->AddImage(t->texture->GetTexRef(), p0, p1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, alpha));
+
+                    // A frame of a film looks just like a photo, so a video
+                    // gets a small badge in the picture's bottom-left corner.
+                    if (app::IsVideo(e.extension))
+                        {
+                        const float glyph = std::clamp(thumb * 0.16f, 12.0f * scale, 20.0f * scale);
+                        const float inset = 3.0f * scale, padIn = 2.0f * scale;
+                        const ImVec2 gs = iconFont->CalcTextSizeA(glyph, FLT_MAX, 0.0f, ICON_MD_VIDEOCAM);
+                        const ImVec2 bMin(p0.x + inset, p1.y - inset - gs.y - padIn * 2.0f);
+                        const ImVec2 bMax(bMin.x + gs.x + padIn * 2.0f, p1.y - inset);
+                        dl->AddRectFilled(bMin, bMax, IM_COL32(0, 0, 0, 160 * alpha / 255), 3.0f * scale);
+                        dl->AddText(iconFont, glyph, ImVec2(bMin.x + padIn, bMin.y + padIn),
+                                    IM_COL32(255, 255, 255, alpha), ICON_MD_VIDEOCAM);
+                        }
                     }
                 else
                     {

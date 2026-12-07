@@ -20,6 +20,8 @@
 #include "ui/Theme.h"
 #include "ui/Thumbnails.h"
 #include "ui/UiState.h"
+#include "search/SearchEngine.h"
+#include <chrono>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -160,6 +162,56 @@ void RegisterTests(ImGuiTestEngine* e)
         IM_CHECK_EQ(fx.state.tabs.size(), (size_t)1);
         IM_CHECK_STR_EQ(fx.state.active().path.c_str(), fx.root.c_str());
         IM_CHECK_EQ(fx.state.active().entries.size(), (size_t)4);
+    };
+
+    t = IM_REGISTER_TEST(e, "explorer", "find_files_reveal_nested_match");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+        Fixture& fx = *g_fx;
+        GoToScratch(ctx, fx);
+        RefActiveView(ctx, fx);
+        ctx->ItemClick("**/###FindFiles");
+        ctx->SetRef("//Find files");
+        ctx->ItemInputValue("##pattern", "IN?ER.*");
+        for (int i = 0; i < 240 && !ctx->ItemExists("**/###inner.txt"); ++i) ctx->Yield();
+        IM_CHECK(ctx->ItemExists("**/###inner.txt"));
+        IM_CHECK(!ctx->ItemExists("**/###alpha.txt"));
+        ctx->ItemClick("**/###inner.txt", ImGuiMouseButton_Right);
+        ctx->ItemClick("//$FOCUSED/Open containing folder");
+        ctx->Yield(3);
+        IM_CHECK(ImGui::GetTopMostPopupModal() == nullptr);
+        IM_CHECK_STR_EQ(fx.state.active().path.c_str(), app::JoinPath(fx.root, "sub").c_str());
+        IM_CHECK_EQ(app::SelectedCount(fx.state.active()), 1);
+        IM_CHECK_STR_EQ(fx.state.active().entries[fx.state.active().focused].name.c_str(), "inner.txt");
+    };
+
+    t = IM_REGISTER_TEST(e, "explorer", "find_files_resume_scope_and_reuse_index");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+        Fixture& fx = *g_fx;
+        GoToScratch(ctx, fx);
+        const auto sub = app::JoinPath(fx.root, "sub");
+        auto openSearch = [&] {
+            ui::OpenFindFiles(fx.state, fx.ui, sub, "*.txt");
+            ctx->Yield(3);
+            ctx->SetRef("//Find files");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+            while (fx.ui.searchEngine->Poll().busy && std::chrono::steady_clock::now() < deadline) ctx->Yield();
+            ctx->Yield();
+        };
+        openSearch();
+        IM_CHECK(ctx->ItemExists("**/###inner.txt"));
+        IM_CHECK(!ctx->ItemExists("**/###alpha.txt"));
+        const auto first = fx.ui.searchEngine->Poll().results;
+        IM_CHECK(first != nullptr);
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->Yield(2);
+        IM_CHECK(ImGui::GetTopMostPopupModal() == nullptr);
+        WriteFile(app::JoinPath(sub, "new.txt"), "new");
+        openSearch();
+        const auto second = fx.ui.searchEngine->Poll().results;
+        IM_CHECK(second && first->index == second->index);
+        IM_CHECK(!ctx->ItemExists("**/###new.txt"));
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->Yield(2);
     };
 
     t = IM_REGISTER_TEST(e, "explorer", "address_bar_navigates");
